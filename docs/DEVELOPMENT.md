@@ -35,6 +35,7 @@ BookCam --ocr-test a.jpg [b.jpg …]  # Apple OCR，多张图按顺序识别（�
 BookCam --vocab-test page.txt       # 列出文本中的生词
 BookCam --endpoint-test             # 测试设置里配置的接口
 BookCam --translate-test page.txt   # 翻译一段文本
+BookCam --select-test "word" [段落]  # 划词翻译：单词/短语给出语境释义，长句直接翻译
 ```
 
 ## 环境变量
@@ -62,6 +63,8 @@ BOOKCAM_DEMO=page.jpg ./build/BookCam -project /tmp/demo -manualMode NO -bilingu
 - **版面重建**：拆分跨页、去掉页眉页码、按缩进和行长重新分段；倾斜页面先校正；目录页的页码按顺序和标题配对（单调动态规划），弯曲的书页上也能对齐。
 - **模糊保护**：长行平均置信度低于 0.5 的画面不自动保存，2 秒后重试。
 - **翻译**：按段编号 `[[n]]` 发送，每 2 段一块并行请求，先返回的先显示。调用 OpenAI 时用 `max_completion_tokens`，其他服务用 `max_tokens`；推理强度为「默认」时不发送该参数；会去掉 `<think>` 内容。
+
+- **划词翻译**：右侧文本里用鼠标选中文字后弹出气泡（`PageTextView` 在 `mouseDown` 返回后检查选区）。只取正文颜色的文字，去掉生词释义和译文；所在段落一起发送作为语境。≤ 3 个词按「原形、音标、词性 / 本段意思 / 补充」格式解释，更长的直接翻译；单词另外显示本地词表的释义。结果按「选区 + 段落」缓存；翻页时关闭气泡。
 
 ## 版本发布
 

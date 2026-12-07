@@ -634,6 +634,86 @@ func chatCompletion(_ e: Endpoint, content: [[String: Any]], maxTokens: Int = 16
 }
 
 
+// MARK: - Selection translation (划词翻译): select text in the page panel → popover with its meaning
+/// a short selection (≤ 3 words) is explained in the context of its paragraph; anything longer is translated
+func translateSelection(_ sel: String, context: String, completion: @escaping (Result<String, Error>) -> Void) {
+    let ctx = context.isEmpty || context == sel ? "" : "所在段落（仅供理解语境，不要翻译）：\n\(context)\n\n"
+    let prompt: String
+    if sel.split(whereSeparator: { $0.isWhitespace }).count <= 3 {
+        prompt = """
+        下面的英文词语选自一本英文书，文本来自 OCR，可能有个别错字。用简体中文说明它在所在段落中的意思，严格按以下格式，不要其他内容：
+        第 1 行：词语原形，单个单词加音标，再写词性
+        第 2 行：在本段中的意思（简短）
+        第 3 行（可选）：一句话补充常见用法或其他义项
+
+        \(ctx)词语：\(sel)
+        """
+    } else {
+        prompt = """
+        把下面选自英文书籍的一段文字翻译成流畅、准确的简体中文。文本来自 OCR，可能有个别错字，请按上下文理解。只翻译「要翻译的文字」本身，不要补译段落里的其他内容；只输出译文，不要任何说明。
+
+        \(ctx)要翻译的文字：
+        \(sel)
+        """
+    }
+    chatCompletion(Settings.translate, content: [["type": "text", "text": prompt]], maxTokens: 4000, completion: completion)
+}
+
+/// the page text view; reports selections made with the mouse (NSTextView tracks the drag inside mouseDown)
+final class PageTextView: NSTextView {
+    var onMouseSelection: (() -> Void)?
+    var extraMenuItems: (() -> [NSMenuItem])?
+    override func mouseDown(with e: NSEvent) {
+        super.mouseDown(with: e)            // returns once the mouse is released
+        onMouseSelection?()
+    }
+    override func menu(for e: NSEvent) -> NSMenu? {
+        let m = super.menu(for: e) ?? NSMenu()
+        let items = extraMenuItems?() ?? []
+        if !items.isEmpty { m.insertItem(.separator(), at: 0); items.reversed().forEach { m.insertItem($0, at: 0) } }
+        return m
+    }
+}
+
+final class SelectionPopoverController: NSViewController {
+    let head = NSTextField(labelWithString: ""), dict = NSTextField(wrappingLabelWithString: "")
+    let body = NSTextField(wrappingLabelWithString: "")
+    let copyBtn = NSButton(title: "复制译文", target: nil, action: nil)
+    var width: NSLayoutConstraint!
+    override func loadView() {
+        head.font = .boldSystemFont(ofSize: 14); head.lineBreakMode = .byTruncatingTail; head.maximumNumberOfLines = 2
+        head.cell?.wraps = true; head.cell?.truncatesLastVisibleLine = true
+        dict.font = .systemFont(ofSize: 12); dict.textColor = .secondaryLabelColor
+        body.font = .systemFont(ofSize: 14)
+        for l in [head, dict, body] { l.preferredMaxLayoutWidth = 340; l.isSelectable = false }
+        copyBtn.bezelStyle = .inline; copyBtn.controlSize = .small; copyBtn.refusesFirstResponder = true
+        copyBtn.target = self; copyBtn.action = #selector(copyBody)
+        let st = NSStackView(views: [head, dict, body, copyBtn])
+        st.orientation = .vertical; st.alignment = .leading; st.spacing = 6
+        st.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 10, right: 14)
+        width = st.widthAnchor.constraint(equalToConstant: 200); width.isActive = true
+        view = st
+    }
+    func set(head h: String, dict d: String, body b: String, ready: Bool, error: Bool = false) {
+        _ = view
+        head.stringValue = h; dict.stringValue = d; dict.isHidden = d.isEmpty
+        body.stringValue = b; body.textColor = error ? .systemRed : ready ? .labelColor : .secondaryLabelColor
+        copyBtn.isHidden = !ready || error
+        // as wide as the longest line needs, at most 340pt; wrapping labels then take their height from that width
+        let lines = [head, dict, body].filter { !$0.isHidden }.flatMap { l in
+            l.stringValue.components(separatedBy: "\n").map { ($0 as NSString).size(withAttributes: [.font: l.font!]).width }
+        }
+        let w = min(340, max(120, ceil(lines.max() ?? 0) + 4))
+        for l in [head, dict, body] { l.preferredMaxLayoutWidth = w }
+        width.constant = w + 28
+        view.layoutSubtreeIfNeeded()
+        preferredContentSize = view.fittingSize
+    }
+    @objc func copyBody() {
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(body.stringValue, forType: .string)
+    }
+}
+
 // MARK: - Settings: endpoints for AI OCR and translation (OpenAI or any OpenAI-compatible local server)
 /// API keys in ~/Library/Application Support/BookCam/keys.json (mode 600). Not the Keychain: every rebuild of this unsigned binary
 /// counts as a new app there, so macOS would block the UI with an access prompt after each build.
@@ -936,7 +1016,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
     let session = AVCaptureSession()
     var device: AVCaptureDevice?
     var previewView: PreviewView!
-    let textView = NSTextView()
+    let textView = PageTextView()
     let status = NSTextField(labelWithString: "")
     let ciContext = CIContext()
     let lock = NSLock()
@@ -1180,6 +1260,14 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         textView.textContainerInset = NSSize(width: 7, height: 12)   // + 5pt line padding ≈ header's 12pt inset
         textView.autoresizingMask = [.width]; textView.isVerticallyResizable = true
         textView.textContainer?.widthTracksTextView = true
+        textView.onMouseSelection = { [weak self] in self?.selectionChanged() }
+        textView.extraMenuItems = { [weak self] in
+            guard let self = self, self.textView.selectedRange().length > 0 else { return [] }
+            let i = NSMenuItem(title: "翻译所选文字", action: #selector(self.translateSelectionNow), keyEquivalent: ""); i.target = self
+            return [i]
+        }
+        selPopover.behavior = .transient; selPopover.animates = false
+        selPopover.contentViewController = selVC
 
         func sym(_ name: String, _ desc: String) -> NSImage? { NSImage(systemSymbolName: name, accessibilityDescription: desc) }
         func small(_ b: NSButton) -> NSButton { b.controlSize = .small; return b }
@@ -1464,6 +1552,89 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
 
 
 
+    // MARK: selection translation (划词翻译)
+    var selectionTranslate = UserDefaults.standard.object(forKey: "selectionTranslate") as? Bool ?? true
+    let selPopover = NSPopover(), selVC = SelectionPopoverController()
+    var selCache: [String: String] = [:], selPending: Set<String> = [], selKey = ""
+    @objc func toggleSelectionTranslate(_ sender: NSMenuItem) {
+        selectionTranslate.toggle(); sender.state = selectionTranslate ? .on : .off
+        UserDefaults.standard.set(selectionTranslate, forKey: "selectionTranslate")
+        if !selectionTranslate { selPopover.close() }
+        setStatus(selectionTranslate ? "划词翻译已开启：在原文中选中词句即显示释义" : "划词翻译已关闭：可右键「翻译所选文字」")
+    }
+    func selectionChanged() { if selectionTranslate { showSelectionTranslation(auto: true) } }
+    @objc func translateSelectionNow() { showSelectionTranslation(auto: false) }
+    /// the selected English text, without inline glosses, translations and banners (only body-text runs are kept)
+    func selectedEnglish(_ r: NSRange) -> String {
+        guard let ts = textView.textStorage, NSMaxRange(r) <= ts.length else { return "" }
+        var s = ""
+        ts.enumerateAttribute(.foregroundColor, in: r) { v, rr, _ in
+            if (v as? NSColor) == NSColor.labelColor { s += (ts.string as NSString).substring(with: rr) }
+        }
+        return s.replacingOccurrences(of: "(\\p{L})-\n(\\p{Ll})", with: "$1$2", options: .regularExpression)
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet.punctuationCharacters.union(.symbols).subtracting(CharacterSet(charactersIn: "'’")))
+    }
+    func contextParagraph(for sel: String) -> String {
+        func norm(_ t: String) -> String {
+            t.replacingOccurrences(of: "(\\p{L})-\n(\\p{Ll})", with: "$1$2", options: .regularExpression)
+                .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        }
+        return paragraphs(currentText).map(norm).first { $0.contains(sel) } ?? ""
+    }
+    /// local dictionary line for a single word (the vocab lists only cover words above CET-4)
+    func dictLine(_ sel: String) -> String {
+        let w = sel.lowercased()
+        guard !w.isEmpty, w.allSatisfy({ $0.isLetter }) else { return "" }
+        let tagger = NLTagger(tagSchemes: [.lemma]); tagger.string = w
+        let lemma = tagger.tag(at: w.startIndex, unit: .word, scheme: .lemma).0?.rawValue.lowercased() ?? w
+        guard case .some(.some(let e)) = vocab.lookup(w, lemma), !e.gloss.isEmpty else { return "" }
+        return "[\(e.level)] \(e.gloss)"
+    }
+    func showSelectionTranslation(auto: Bool) {
+        let r = textView.selectedRange()
+        guard r.length > 0 else { return }
+        let sel = selectedEnglish(r)
+        let latin = sel.filter { $0.isASCII && $0.isLetter }.count
+        guard latin >= 2, hanCount(sel) * 2 < latin, sel.count <= 3000 else {
+            if !auto { setStatus(sel.count > 3000 ? "所选文字太长（最多 3000 字符）" : "所选内容没有英文，无需翻译") }
+            return
+        }
+        let ctx = contextParagraph(for: sel), key = sel + "\u{1}" + ctx
+        if auto && selPopover.isShown && key == selKey { return }          // clicked inside the same selection
+        selKey = key
+        let head = sel.count > 120 ? String(sel.prefix(120)) + "…" : sel, dict = dictLine(sel)
+        if let t = selCache[key] { selVC.set(head: head, dict: dict, body: t, ready: true) }
+        else { selVC.set(head: head, dict: dict, body: "翻译中…（\(Settings.translate.model)）", ready: false) }
+        // anchor on the last line of the selection, where the mouse usually is
+        if let lm = textView.layoutManager, let tc = textView.textContainer {
+            let g = lm.glyphRange(forCharacterRange: r, actualCharacterRange: nil)
+            var rect = lm.boundingRect(forGlyphRange: g, in: tc)
+            let last = lm.lineFragmentRect(forGlyphAt: max(g.location, NSMaxRange(g) - 1), effectiveRange: nil)
+            rect = rect.intersection(last).isEmpty ? rect : rect.intersection(last)
+            rect = rect.offsetBy(dx: textView.textContainerOrigin.x, dy: textView.textContainerOrigin.y)
+            rect = rect.intersection(textView.visibleRect).isEmpty ? NSRect(x: textView.visibleRect.midX, y: textView.visibleRect.midY, width: 1, height: 1) : rect.intersection(textView.visibleRect)
+            if selPopover.isShown { selPopover.positioningRect = rect }
+            else { selPopover.show(relativeTo: rect, of: textView, preferredEdge: .maxY) }
+        }
+        guard selCache[key] == nil, !selPending.contains(key) else { return }
+        selPending.insert(key)
+        let t0 = Date()
+        translateSelection(sel, context: ctx) { [self] res in
+            DispatchQueue.main.async { [self] in
+                selPending.remove(key)
+                perf("selection translate \(sel.count) chars \(ms(t0))ms")
+                switch res {
+                case .success(let t): selCache[key] = t
+                    if selKey == key { selVC.set(head: head, dict: dict, body: t, ready: true) }
+                case .failure(let e):
+                    if selKey == key { selVC.set(head: head, dict: dict, body: "翻译失败：\(e.localizedDescription)", ready: true, error: true) }
+                }
+                if selKey == key && selPopover.isShown { selPopover.contentSize = selVC.preferredContentSize }
+            }
+        }
+    }
+
     func renderRight(keepScroll: Bool = false) {
         let font = NSFont(name: "Georgia", size: fontSize) ?? .systemFont(ofSize: fontSize)
         let plain: (String, NSColor) -> NSAttributedString = { s, c in
@@ -1510,6 +1681,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             }
             attr = out
         }
+        if !keepScroll { selPopover.close() }   // new page: the popover's text is gone
         defer { updateControls() }
         let pos = textView.enclosingScrollView?.contentView.bounds.origin.y ?? 0
         let docH = max(1, textView.frame.height)
@@ -1719,7 +1891,9 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
                      .separator(),
                      item("标注生词", #selector(toggleVocab), "2", target: self),
                      { let it = item("提示音", #selector(toggleSounds(_:)), "", target: self); it.state = soundsOn ? .on : .off; return it }(),
-                     item("显示译文", #selector(toggleBilingual), "3", target: self), .separator(),
+                     item("显示译文", #selector(toggleBilingual), "3", target: self),
+                     { let it = item("划词翻译", #selector(toggleSelectionTranslate(_:)), "", target: self); it.state = selectionTranslate ? .on : .off; return it }(),
+                     .separator(),
                      item("上一页", #selector(prevPage), "[", target: self), item("下一页", #selector(nextPage), "]", target: self),
                      item("最新一页", #selector(lastPage), "l", target: self), .separator(),
                      item("锁定 / 解锁本页", #selector(toggleLock), "k", target: self)])
@@ -1814,6 +1988,13 @@ if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--translate-
                                  after: zh.map { NSAttributedString(string: "《\($0.prefix(12))》") }).string
         print("--- annotated+bilingual view ---"); print(a.prefix(900))
         exit(0)
+    }
+    dispatchMain()
+}
+if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--select-test" {   // --select-test "word" [context]
+    let t0 = Date()
+    translateSelection(CommandLine.arguments[2], context: CommandLine.arguments.count > 3 ? CommandLine.arguments[3] : "") { r in
+        print(String(format: "%.1fs", Date().timeIntervalSince(t0))); print((try? r.get()) ?? "\(r)"); exit(0)
     }
     dispatchMain()
 }
