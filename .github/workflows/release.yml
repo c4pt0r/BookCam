@@ -1,0 +1,43 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check tag matches VERSION
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          [ "$TAG" = "$(cat VERSION)" ] || { echo "::error::tag $GITHUB_REF_NAME ≠ VERSION file ($(cat VERSION))"; exit 1; }
+          echo "VERSION=$TAG" >> "$GITHUB_ENV"
+      - name: Toolchain
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+      - name: Build universal app
+        run: scripts/build-app.sh
+      - name: Smoke test
+        run: scripts/smoke-test.sh
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "## 下载"
+            echo "- **BookCam-$VERSION.dmg**：打开后把 BookCam 拖进「应用程序」"
+            echo "- **BookCam-$VERSION.zip**：解压即用"
+            echo
+            echo "首次打开：应用未经 Apple 公证，请在 Finder 中**右键 → 打开**，或执行 \`xattr -dr com.apple.quarantine /Applications/BookCam.app\`。"
+            echo
+            echo "## 变更"
+            git log --pretty='- %s' ${PREV:+$PREV..}"$GITHUB_REF_NAME" | grep -v '^- Release v' || true
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "BookCam $VERSION" --notes-file notes.md

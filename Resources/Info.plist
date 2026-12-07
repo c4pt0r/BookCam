@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>BookCam</string>
+	<key>CFBundleDisplayName</key><string>BookCam</string>
+	<key>CFBundleIdentifier</key><string>io.github.c4pt0r.BookCam</string>
+	<key>CFBundleExecutable</key><string>BookCam</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>__VERSION__</string>
+	<key>CFBundleVersion</key><string>__BUILD__</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.education</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSPrincipalClass</key><string>NSApplication</string>
+	<key>NSCameraUsageDescription</key><string>BookCam 需要使用摄像头拍摄书页并识别文字。</string>
+	<key>NSHumanReadableCopyright</key><string>MIT License · github.com/c4pt0r/BookCam</string>
+</dict>
+</plist>

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 18 * * *"      # 每日构建：北京时间 02:00
+  workflow_dispatch:
+
+permissions:
+  contents: write              # nightly 预发布需要
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # 版本号/构建号来自 git
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          swift --version
+      - name: Build universal app
+        run: |
+          case "${{ github.event_name }}" in
+            schedule|workflow_dispatch) export VERSION="$(cat VERSION)-nightly.$(date -u +%Y%m%d)" ;;
+          esac
+          scripts/build-app.sh
+      - name: Smoke test
+        run: scripts/smoke-test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BookCam-${{ github.sha }}
+          path: dist/*
+          retention-days: 14
+      - name: Publish nightly pre-release
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
+          gh release create nightly dist/* --prerelease --target "$GITHUB_SHA" \
+            --title "Nightly $(date -u +%Y-%m-%d)" \
+            --notes "每日自动构建（commit ${GITHUB_SHA::7}），未经充分测试。正式版本请看 [Releases](https://github.com/${GITHUB_REPOSITORY}/releases/latest)。"
