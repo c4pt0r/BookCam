@@ -1,26 +1,34 @@
 // Renders the app icon (1024px PNG) — usage: swift scripts/make-icon.swift out.png
+// Minimal black & white: an open book seen from above, with the camera lens over it.
 import AppKit
-let size: CGFloat = 1024
-let img = NSImage(size: NSSize(width: size, height: size))
-img.lockFocus()
-let rect = NSRect(x: 0, y: 0, width: size, height: size).insetBy(dx: 100, dy: 100)
-let bg = NSBezierPath(roundedRect: rect, xRadius: 185, yRadius: 185)
-NSGradient(colors: [NSColor(calibratedRed: 0.13, green: 0.36, blue: 0.86, alpha: 1),
-                    NSColor(calibratedRed: 0.05, green: 0.18, blue: 0.52, alpha: 1)])!.draw(in: bg, angle: -90)
-let cfg = NSImage.SymbolConfiguration(pointSize: 470, weight: .regular)
-    .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
-if let sym = NSImage(systemSymbolName: "book.pages", accessibilityDescription: nil)?.withSymbolConfiguration(cfg) {
-    let s = sym.size
-    sym.draw(in: NSRect(x: (size - s.width) / 2, y: (size - s.height) / 2 + 20, width: s.width, height: s.height))
+let S: CGFloat = 1024
+let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(S), pixelsHigh: Int(S), bitsPerSample: 8,
+                           samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                           bytesPerRow: 0, bitsPerPixel: 0)!
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+let tile = NSRect(x: 100, y: 100, width: 824, height: 824)                 // macOS icon grid
+NSColor(white: 0.07, alpha: 1).setFill()
+NSBezierPath(roundedRect: tile, xRadius: 185, yRadius: 185).fill()
+
+NSColor.white.setStroke(); NSColor.white.setFill()
+let lw: CGFloat = 34, cx = S / 2
+// open book: two pages meeting at the spine, gently curved top edges
+let book = NSBezierPath(); book.lineWidth = lw; book.lineJoinStyle = .round; book.lineCapStyle = .round
+let base: CGFloat = 270, top: CGFloat = 530, half: CGFloat = 260, sag: CGFloat = 36
+for s in [-1.0, 1.0] as [CGFloat] {
+    // pages sag into the spine: outer corners sit higher than the spine
+    book.move(to: NSPoint(x: cx, y: base - sag))
+    book.curve(to: NSPoint(x: cx + s * half, y: base), controlPoint1: NSPoint(x: cx + s * 90, y: base),
+               controlPoint2: NSPoint(x: cx + s * 180, y: base + 14))
+    book.line(to: NSPoint(x: cx + s * half, y: top))
+    book.curve(to: NSPoint(x: cx, y: top - sag), controlPoint1: NSPoint(x: cx + s * 180, y: top + 14),
+               controlPoint2: NSPoint(x: cx + s * 90, y: top))
 }
-// small "translate" badge
-let badge = NSRect(x: rect.maxX - 300, y: rect.minY + 60, width: 240, height: 240)
-NSColor(calibratedRed: 1, green: 0.62, blue: 0.1, alpha: 1).setFill(); NSBezierPath(ovalIn: badge).fill()
-let bcfg = NSImage.SymbolConfiguration(pointSize: 130, weight: .bold).applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
-if let t = NSImage(systemSymbolName: "character.book.closed.zh", accessibilityDescription: nil)?.withSymbolConfiguration(bcfg)
-            ?? NSImage(systemSymbolName: "globe", accessibilityDescription: nil)?.withSymbolConfiguration(bcfg) {
-    let s = t.size; t.draw(in: NSRect(x: badge.midX - s.width / 2, y: badge.midY - s.height / 2, width: s.width, height: s.height))
-}
-img.unlockFocus()
-let rep = NSBitmapImageRep(data: img.tiffRepresentation!)!
+book.move(to: NSPoint(x: cx, y: base - sag)); book.line(to: NSPoint(x: cx, y: top - sag))
+book.stroke()
+// lens above the book
+let r: CGFloat = 70, ly: CGFloat = 705
+let ring = NSBezierPath(ovalIn: NSRect(x: cx - r, y: ly - r, width: 2 * r, height: 2 * r)); ring.lineWidth = lw; ring.stroke()
+NSBezierPath(ovalIn: NSRect(x: cx - 22, y: ly - 22, width: 44, height: 44)).fill()
+NSGraphicsContext.current = nil
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
