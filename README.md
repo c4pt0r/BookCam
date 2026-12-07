@@ -34,11 +34,16 @@
 
 到 [Releases](https://github.com/c4pt0r/BookCam/releases/latest) 下载 `BookCam-x.y.z.dmg`，打开后把 BookCam 拖进「应用程序」。安装包同时支持 Apple Silicon 和 Intel，需要 macOS 14 或更高版本。
 
-> 应用没有经过 Apple 公证，第一次打开时请在 Finder 里**右键 → 打开**，或者在终端执行：
+> 应用没有经过 Apple 公证，第一次打开会被系统拦下，用下面任一方法放行（只需要做一次）：
 >
-> ```sh
-> /usr/bin/xattr -dr com.apple.quarantine /Applications/BookCam.app
-> ```
+> - **系统设置**：先双击打开一次 BookCam，在弹出的提示里点「完成」；然后打开「系统设置 → 隐私与安全性」，在页面底部点 **仍要打开**，输入密码确认。
+> - **终端**：
+>
+>   ```sh
+>   /usr/bin/xattr -dr com.apple.quarantine /Applications/BookCam.app
+>   ```
+>
+> macOS 15 及以上版本在 Finder 里「右键 → 打开」已经不能放行，请用上面的方法。第一次使用摄像头时系统会请求权限，之后可以在「隐私与安全性 → 摄像头」里修改。
 
 想试用最新开发版，可以下载 [Nightly](https://github.com/c4pt0r/BookCam/releases/tag/nightly)，它每天自动构建一次。
 
