@@ -2,129 +2,122 @@
 
 <h1 align="center">BookCam</h1>
 
-<p align="center">把书放到文档摄像头下面，BookCam 自动识别书页：英文书逐段翻译成中文并标出四级以上生词，中文书直接识别成文字。</p>
+<p align="center">把书放到摄像头下面，翻一页，读一页。<br>英文书逐段翻译成中文并标出生词；中文书直接转成文字。</p>
 
 <p align="center">
-  <a href="https://github.com/c4pt0r/BookCam/actions/workflows/ci.yml"><img src="https://github.com/c4pt0r/BookCam/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/c4pt0r/BookCam/releases/latest"><img src="https://img.shields.io/github/v/release/c4pt0r/BookCam?label=下载" alt="Release"></a>
+  <a href="https://github.com/c4pt0r/BookCam/releases/latest"><img src="https://img.shields.io/github/v/release/c4pt0r/BookCam?label=下载" alt="下载"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
 </p>
 
----
+<p align="center"><img src="docs/screenshot.png" alt="BookCam 截图：左边是摄像头画面，右边是逐段英中对照"></p>
 
-## 功能
+## 它能做什么
 
-- **实时画面**：左侧显示摄像头画面，检测到的文字区域会实时框出来。
-- **自动识别**：画面稳定后自动 OCR 并保存。同一页拍到多次只保存一份，拍得更清楚时会替换旧版本。
-- **中英文自动识别**：自动判断书页是英文还是中文。英文书会翻译并标注生词；中文书只识别文字，不翻译，行与行之间也不会多出空格。
-- **两种 OCR 引擎**：
-  - **Apple Vision**：本地运行、免费，约 0.6 秒一页。会自动拆分跨页（左右两页）、去掉页眉和页码、重新拼接段落。
-  - **AI OCR**：任何兼容 OpenAI 接口的视觉模型。跨页时左右两页并行识别。
-- **逐段双语对照**：类似「沉浸式翻译」，英文段落下面紧跟中文译文。翻译分块并行，先翻完的段落先显示。
-- **生词标注**：按六级、考研、托福、SAT 和超纲分色高亮，并在词旁上标简短释义，鼠标悬停可看完整释义。会自动排除人名、地名和简单派生词。
-- **手动 / 自动模式**：识别和翻译都可以单独设为手动，点按钮才执行。
-- **锁定本页**（⌘K）：想在某一页多停留时锁定它，识别会立刻切换为手动，新拍的页面照常保存，但不会顶替当前显示。
-- **项目管理**：每本书是一个文件夹，可以新建，也可以打开已有文件夹继续读。书页以图片加文本的形式保存，同时自动生成 `book.md`（原文）、`book.zh.md`（译文）和 `book.bilingual.md`（双语）。
-- **摄像头选择**：工具栏下拉选择，会记住你的选择，支持热插拔。
-- **提示音**：保存新页 Glass，替换为更清晰的版本 Pop，手动识别但这页已存过 Tink，画面模糊或文字太少没有保存 Funk。可在「显示 → 提示音」关闭。
-- **其他**：一键复制、字号调节、右侧面板宽度可拖动。
+- **自动识别**：书放稳就自动识别并保存这一页，听到提示音就可以翻下一页，不用点任何按钮。
+- **逐段对照翻译**：每段英文下面紧跟中文译文，像「沉浸式翻译」那样对照着读。
+- **生词标注**：高亮四级以上的单词，旁边标出中文释义，鼠标悬停可看完整解释。按六级、考研、托福、SAT 分色。
+- **中文书也能用**：自动认出中文书页，只转成文字，不翻译。
+- **整本书留存**：每本书一个文件夹，读过的每一页都留着，随时翻回去看，也能导出成完整的 Markdown 文档。
 
-## 下载安装
+## 开始前需要准备
 
-到 [Releases](https://github.com/c4pt0r/BookCam/releases/latest) 下载 `BookCam-x.y.z.dmg`，打开后把 BookCam 拖进「应用程序」。安装包同时支持 Apple Silicon 和 Intel，需要 macOS 14 或更高版本。
+| | |
+| --- | --- |
+| **Mac** | macOS 14 或更高版本，Apple 芯片和 Intel 都可以 |
+| **摄像头** | 推荐俯拍的文档摄像头（高拍仪）。Mac 自带摄像头、iPhone 连续互通相机也能用，但要把书立起来对着镜头 |
+| **翻译服务**（读英文书时需要） | 一个 OpenAI API Key（按用量付费），或者在本机/局域网运行的大模型（Ollama、LM Studio 等，免费） |
 
-> 应用没有经过 Apple 公证，第一次打开会被系统拦下，用下面任一方法放行（只需要做一次）：
->
-> - **系统设置**：先双击打开一次 BookCam，在弹出的提示里点「完成」；然后打开「系统设置 → 隐私与安全性」，在页面底部点 **仍要打开**，输入密码确认。
-> - **终端**：
->
->   ```sh
->   /usr/bin/xattr -dr com.apple.quarantine /Applications/BookCam.app
->   ```
->
-> macOS 15 及以上版本在 Finder 里「右键 → 打开」已经不能放行，请用上面的方法。第一次使用摄像头时系统会请求权限，之后可以在「隐私与安全性 → 摄像头」里修改。
+识别文字默认用 macOS 自带的 Apple Vision，在本机完成，不需要联网，也不需要 Key。只读中文书的话，什么服务都不用配。
 
-想试用最新开发版，可以下载 [Nightly](https://github.com/c4pt0r/BookCam/releases/tag/nightly)，它每天自动构建一次。
+## 安装
 
-## 使用
+1. 到 [Releases](https://github.com/c4pt0r/BookCam/releases/latest) 下载 `BookCam-x.y.z.dmg`，打开后把 BookCam 拖进「应用程序」。
+2. **第一次打开会被系统拦下**，因为应用没有经过 Apple 公证。放行方法（只需要做一次）：
+   - 先双击打开一次 BookCam，在弹出的提示里点「完成」；
+   - 打开「系统设置 → 隐私与安全性」，在页面底部点 **仍要打开**，输入密码确认。
 
-1. 接上文档摄像头（或使用 Mac 自带摄像头、iPhone 连续互通相机），在工具栏选择摄像头。
-2. 把书摊开放在镜头下面。画面稳定后会自动识别并保存，听到提示音就可以翻页。
-3. 右侧会显示原文和译文。点击 ◀ ▶ 翻看已保存的页面，点「复制」可以复制当前页。
+   也可以在终端执行：`/usr/bin/xattr -dr com.apple.quarantine /Applications/BookCam.app`
+3. 第一次使用摄像头时，系统会询问是否允许，点「允许」。
+
+## 第一次使用
+
+1. **配置翻译**（读英文书才需要）：打开菜单「BookCam → 设置…」（⌘,），在「翻译」一栏：
+   - 用 OpenAI：选「OpenAI」，填入 API Key，点「测试」确认能用；
+   - 用本地模型：选「本地 AI」，填模型服务的地址（Ollama 是 `http://localhost:11434/v1`），点「获取列表」选一个模型，再点「测试」。
+2. **新建一本书**：菜单「项目 → 新建项目…」（⌘N），给这本书起个名字。不新建也可以，页面会存到默认的「我的书」里。
+3. **选择摄像头**：在工具栏的「摄像头」下拉菜单里选好。
+4. **开始读**：把书摊开放在镜头下，保持不动一两秒。听到「叮」的一声，右边出现文字，就可以翻下一页了。
+
+## 拍摄技巧
+
+- **光线要足**，避免台灯在纸面上反光。
+- **书页尽量占满画面**，压平一点，弯曲越小识别越准。
+- **等对焦清楚再翻页**。画面模糊时不会保存，左上角会提示「画面模糊，等待对焦…」，对焦清楚后会自动重试。中文字小、笔画密，更需要清晰对焦。
+- 手或别的东西挡在书上时不会保存，挪开就好。
+
+## 日常操作
+
+- **想在某一页多停留**：点「锁定」（⌘K）。之后翻书拍下的新页面照常保存，但右边一直显示锁定的这一页。再点一次解锁。
+- **想自己决定什么时候识别**：工具栏「识别方式」切到「手动」，之后按空格或 ⌘R 才识别。
+- **翻译太费钱或太慢**：把「自动翻译」关掉，需要时再点「翻译本页」（⌘T）。
+- **只看原文**：取消勾选「显示译文」。**不要生词标注**：取消勾选「标注生词」。
+- **复制**：「复制」按钮复制当前页；菜单「编辑 → 复制全部文本」（⇧⌘C）。
+- **提示音**：不同结果的声音不一样，比如保存了新页、这页已存过、画面模糊没有保存。可以在「显示 → 提示音」里关掉。
 
 | 快捷键 | 功能 |
 | --- | --- |
 | 空格 / ⌘R | 识别本页 |
 | ⌘T | 翻译本页 |
 | ⌘K | 锁定 / 解锁本页 |
-| ⌘[ ⌘] ⌘L | 上一页 / 下一页 / 最新一页 |
-| ⌘2 / ⌘3 | 标注生词 / 显示译文 |
-| ⇧⌘C | 复制全部 |
-| ⌘N / ⌘O | 新建项目 / 打开项目 |
+| ⌘[ / ⌘] / ⌘L | 上一页 / 下一页 / 最新一页 |
+| ⌘N / ⌘O | 新建项目 / 打开已有的书 |
+| ⌘+ / ⌘− | 放大 / 缩小字号 |
 | ⌘, | 设置 |
 
-## 设置模型
+## 读过的书存在哪里
 
-在「设置」（⌘,）里可以分别配置 **OCR** 和 **翻译** 两个接口，二者都兼容 OpenAI 的 `/v1/chat/completions` 格式：
-
-| 预设 | Base URL | 说明 |
-| --- | --- | --- |
-| OpenAI | `https://api.openai.com/v1` | 填 API Key 即可，可以点按钮拉取模型列表 |
-| 本地 AI | `http://localhost:8080/v1` | vLLM、llama.cpp、Ollama（`http://localhost:11434/v1`）、LM Studio 等 |
-| 自定义 | 任意 | OpenRouter、DeepSeek、通义千问等兼容服务 |
-
-- OCR 引擎选 Apple Vision 时完全在本地运行，不需要任何 Key。翻译需要配置一个模型。
-- API Key 保存在 `~/Library/Application Support/BookCam/keys.json`，权限为 600。也可以通过环境变量 `OPENAI_API_KEY` 提供。
-- 调用 OpenAI 时使用 `max_completion_tokens` 参数，其他服务使用 `max_tokens`。推理强度为「默认」时不发送这个参数。
-- 用作 AI OCR 的本地模型需要支持图像输入，例如 llama.cpp 需要加载 mmproj。
-
-## 从源码构建
-
-整个应用是一个 Swift 文件，不依赖 Xcode 工程，只需要 Command Line Tools：
-
-```sh
-git clone https://github.com/c4pt0r/BookCam && cd BookCam
-
-# 开发：直接编译运行
-swiftc -O Sources/BookCam/main.swift -o build/BookCam && ./build/BookCam
-
-# 打包：生成双架构的 BookCam.app，以及 dist/ 下的 .dmg 和 .zip
-scripts/build-app.sh
-scripts/smoke-test.sh          # 无界面测试：OCR、段落重排、生词标注
-```
-
-命令行测试入口：
-
-```sh
-BookCam --ocr-test page.jpg        # 用 Apple OCR 识别一张图片
-BookCam --vocab-test page.txt      # 列出文本中的生词
-BookCam --endpoint-test            # 测试设置中的接口
-BookCam --translate-test page.txt  # 翻译一段文本
-```
-
-可选环境变量：`BOOKCAM_CAMERA=IPEVO` 表示在没有手动选择摄像头时，优先使用名称包含该字符串的设备。
-
-### 目录结构
+每本书是一个普通文件夹，默认在「文稿 → BookCam」里。点工具栏的「打开文件夹」可以直接在 Finder 里打开。
 
 ```
-Sources/BookCam/main.swift   应用全部代码（AppKit、AVFoundation、Vision）
-Resources/Info.plist         Bundle 信息模板（版本号由构建脚本填入）
-Resources/vocab/             词表（由 scripts/build-vocab.py 生成）
-scripts/build-app.sh         编译、打包、签名，生成 dmg 和 zip
-scripts/smoke-test.sh        冒烟测试
-scripts/make-icon.swift      生成应用图标
-scripts/release.sh           发布新版本
+傲慢与偏见/
+├── book.md             全书原文
+├── book.zh.md          全书译文
+├── book.bilingual.md   全书双语对照
+└── pages/              每一页的照片和识别结果
 ```
 
-## 数据存放位置
+`book*.md` 会随着你读书自动更新，可以用任何 Markdown 编辑器打开，比如 Obsidian、Typora，或者导入笔记软件。换电脑或备份时，把整个文件夹拷走，之后用「打开已有的书」（⌘O）选中它就能接着读。
 
-| 内容 | 路径 |
-| --- | --- |
-| 默认项目 | `~/Documents/BookCam/我的书` |
-| API Key、性能日志 | `~/Library/Application Support/BookCam/` |
-| 偏好设置 | `defaults read io.github.c4pt0r.BookCam` |
+## 隐私
+
+- **Apple 本地识别**（默认）：书页照片只在你的 Mac 上处理，不会上传。
+- **翻译**：每页识别出来的文字会发送给你在设置里配置的翻译服务。用本地模型时数据不出你的网络。
+- **AI 识别**（可选，设置里开启）：书页照片会发送给你配置的模型服务。
+- API Key 只保存在本机的 `~/Library/Application Support/BookCam/keys.json`，只有你自己的账户能读取。
+
+## 常见问题
+
+**一直显示「未检测到书页」**
+画面里能看清的文字太少。把书挪近一点，让书页占满画面，或者把灯开亮一点。
+
+**同一页保存了两次，或者想重拍某一页**
+同一页通常只会保存一份，拍得更清楚时会自动替换旧版本。如果确实多出来了，点「打开文件夹」，在 `pages` 里删掉那一页同名的 `.jpg` 和 `.txt` 文件。
+
+**翻译失败**
+打开设置，在「翻译」一栏点「测试」，看提示的错误信息。常见原因：API Key 填错或余额不足，本地模型服务没有启动，或者地址填错了。
+
+**摄像头没有画面**
+检查工具栏里选的是不是正确的摄像头。如果之前拒绝过摄像头权限，到「系统设置 → 隐私与安全性 → 摄像头」里打开 BookCam。
+
+**读中文书时「翻译本页」按钮是灰的**
+这是正常的，中文书页不需要翻译。
+
+**识别出来有错字**
+光线、对焦和纸面弯曲都会影响识别。对效果要求高的话，可以在设置里把识别引擎换成「AI 识别」，用支持图片的大模型（比如 OpenAI 的模型）来识别，更准，但要付费也更慢。
 
 ## 许可
 
-[MIT](LICENSE)。词表来自 [KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary)（BSD-3-Clause），详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[MIT](LICENSE)。生词表来自 [KyleBing/english-vocabulary](https://github.com/KyleBing/english-vocabulary)（BSD-3-Clause），详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+想参与开发或自己编译，请看 [开发说明](docs/DEVELOPMENT.md)。

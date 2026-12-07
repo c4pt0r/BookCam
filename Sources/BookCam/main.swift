@@ -13,6 +13,10 @@ let HOME: URL = {
 }()
 /// default place for new projects: ~/Documents/BookCam
 let DOCS = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("BookCam")
+/// demo / screenshot mode: BOOKCAM_DEMO=/path/page.jpg replaces the camera with a still image
+let DEMO_IMAGE: CGImage? = ProcessInfo.processInfo.environment["BOOKCAM_DEMO"].flatMap {
+    NSImage(contentsOfFile: $0)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+}
 let APP_VERSION = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
 /// bundled resources (vocab); when run unbundled from the repo, fall back to ./Resources next to the binary or cwd
 func resourceURL(_ name: String) -> URL? {
@@ -872,6 +876,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSComboBoxDataSource {
 final class PreviewView: NSView {
     let preview: AVCaptureVideoPreviewLayer
     let overlay = CAShapeLayer()
+    let still = CALayer()                                   // demo mode: the still image instead of video
     let banner = CATextLayer()
     var frameSize = CGSize(width: 4, height: 3)
 
@@ -882,6 +887,7 @@ final class PreviewView: NSView {
         layer = CALayer(); layer!.backgroundColor = NSColor.black.cgColor
         preview.videoGravity = .resizeAspect
         layer!.addSublayer(preview)
+        if let demo = DEMO_IMAGE { still.contents = demo; still.contentsGravity = .resizeAspect; layer!.addSublayer(still) }
         overlay.strokeColor = NSColor.systemGreen.cgColor; overlay.fillColor = NSColor.systemGreen.withAlphaComponent(0.12).cgColor
         overlay.lineWidth = 1.5
         layer!.addSublayer(overlay)
@@ -894,7 +900,7 @@ final class PreviewView: NSView {
     override func layout() {
         super.layout()
         CATransaction.begin(); CATransaction.setDisableActions(true)
-        preview.frame = bounds; overlay.frame = bounds
+        preview.frame = bounds; overlay.frame = bounds; still.frame = bounds
         banner.frame = CGRect(x: 12, y: bounds.height - 44, width: min(bounds.width - 24, 560), height: 32)
         CATransaction.commit()
     }
@@ -1040,7 +1046,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             currentZh = try? String(contentsOf: PAGES.appendingPathComponent("\(currentTs).zh.txt"), encoding: .utf8)
         }
         loadPageWords()
-        setupCamera()
+        if DEMO_IMAGE == nil { setupCamera() }
         setupUI()
         if !currentText.isEmpty { setStatus("已载入上次保存的页面") }
         renderRight()
@@ -1262,6 +1268,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
     }
 
     func currentFrame() -> CGImage? {
+        if let demo = DEMO_IMAGE { return demo }
         lock.lock(); let img = latest, at = lastFrameAt; lock.unlock()
         guard let img = img else { return nil }
         if Date().timeIntervalSince(at) > 3 {          // no fresh frames: camera gone or stalled
