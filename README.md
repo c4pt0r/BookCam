@@ -117,20 +117,6 @@ scripts/make-icon.swift      生成应用图标
 scripts/release.sh           发布新版本
 ```
 
-## CI 与版本发布
-
-- **CI**（`.github/workflows/ci.yml`）：每次 push 到 main 或提交 PR 时，构建并跑冒烟测试，产物作为 Artifact 保留 14 天。
-- **Daily**：每天北京时间 02:00 自动构建，并更新 [`nightly`](https://github.com/c4pt0r/BookCam/releases/tag/nightly) 预发布，版本号形如 `0.1.0-nightly.20261207`。也可以在 Actions 页面手动触发。
-- **Release**（`.github/workflows/release.yml`）：推送 `vX.Y.Z` 标签后，CI 会先检查标签与 `VERSION` 文件是否一致，然后构建、测试，并发布带 dmg、zip 和 SHA256 校验文件的 Release，更新说明从 git log 自动生成。
-
-发布新版本：
-
-```sh
-scripts/release.sh 0.2.0   # 更新 VERSION、提交、打 v0.2.0 标签并推送
-```
-
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。App 内显示的版本是 `CFBundleShortVersionString`，构建号 `CFBundleVersion` 取自 git 提交数。
-
 ## 数据存放位置
 
 | 内容 | 路径 |
