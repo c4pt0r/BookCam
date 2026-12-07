@@ -37,7 +37,7 @@
 > 应用没有经过 Apple 公证，第一次打开时请在 Finder 里**右键 → 打开**，或者在终端执行：
 >
 > ```sh
-> xattr -dr com.apple.quarantine /Applications/BookCam.app
+> /usr/bin/xattr -dr com.apple.quarantine /Applications/BookCam.app
 > ```
 
 想试用最新开发版，可以下载 [Nightly](https://github.com/c4pt0r/BookCam/releases/tag/nightly)，它每天自动构建一次。
