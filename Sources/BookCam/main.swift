@@ -294,29 +294,61 @@ func isChineseText(_ s: String) -> Bool {
 func wordCount(_ s: String) -> Int {
     s.split { !$0.isLetter || isHan($0) }.filter { $0.contains { $0.isASCII } }.count + hanCount(s) / 2
 }
+/// every word in the bundled lists (basic + advanced, ~15k): to tell real English from OCR junk
+let KNOWN_WORDS: Set<String> = {
+    guard let dir = resourceURL("vocab") else { return [] }
+    var s = Set<String>()
+    if let d = try? Data(contentsOf: dir.appendingPathComponent("basic.json")),
+       let a = try? JSONSerialization.jsonObject(with: d) as? [String] { s.formUnion(a) }
+    if let d = try? Data(contentsOf: dir.appendingPathComponent("advanced.json")),
+       let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { s.formUnion(j.keys) }
+    return s
+}()
+/// share of letter tokens that are English words (plain or with a common ending); English prose ≈ 0.8+, junk ≈ 0.1
+func englishScore(_ t: String) -> (score: Double, tokens: Int) {
+    let toks = t.lowercased().split { !($0.isASCII && $0.isLetter) }.map(String.init).filter { $0.count >= 2 }
+    guard !toks.isEmpty, !KNOWN_WORDS.isEmpty else { return (KNOWN_WORDS.isEmpty ? 1 : 0, toks.count) }
+    func known(_ w: String) -> Bool {
+        if KNOWN_WORDS.contains(w) { return true }
+        for suf in ["s", "es", "ed", "d", "ing", "ly", "er", "est"] where w.hasSuffix(suf) && w.count > suf.count + 2 {
+            let stem = String(w.dropLast(suf.count))
+            if KNOWN_WORDS.contains(stem) || KNOWN_WORDS.contains(stem + "e") { return true }
+        }
+        return ["i", "a"].contains(w)
+    }
+    return (Double(toks.filter(known).count) / Double(toks.count), toks.count)
+}
 /// the language of the last recognized page; the next page tries it first
 var LAST_LANG_ZH = false
+/// mean confidence of the last Apple OCR's longer lines: sharp pages ≈ 0.6–0.96, out-of-focus ≈ 0.3–0.4
+var LAST_OCR_CONF: Float = 1
 
 func appleOCR(_ cg: CGImage) -> String {
-    struct Line { let s: String; let b: CGRect }
+    struct Line { let s: String; let b: CGRect; var slope: CGFloat = 0 }   // slope of the text baseline (dy/dx)
     func recognize(_ langs: [String]) -> (lines: [Line], conf: Float) {
         let r = VNRecognizeTextRequest()
         r.recognitionLevel = .accurate; r.usesLanguageCorrection = true; r.recognitionLanguages = langs
         try? VNImageRequestHandler(cgImage: cg).perform([r])
-        let cands = (r.results ?? []).compactMap { o in o.topCandidates(1).first.map { (Line(s: $0.string, b: o.boundingBox), $0.confidence) } }
-        return (cands.map(\.0), cands.isEmpty ? 0 : cands.map(\.1).reduce(0, +) / Float(cands.count))
+        let cands = (r.results ?? []).compactMap { o in o.topCandidates(1).first.map { c -> (Line, Float) in
+            let dx = o.bottomRight.x - o.bottomLeft.x
+            return (Line(s: c.string, b: o.boundingBox, slope: dx > 0.01 ? (o.bottomRight.y - o.bottomLeft.y) / dx : 0), c.confidence)
+        } }
+        let long = cands.filter { $0.0.s.count > 10 }.map(\.1)
+        let conf = long.isEmpty ? (cands.isEmpty ? 0 : cands.map(\.1).reduce(0, +) / Float(cands.count)) : long.reduce(0, +) / Float(long.count)
+        return (cands.map(\.0), conf)
     }
     // English recognizer on a Chinese page yields a few junk lines at ~0.3 confidence; the Chinese
     // recognizer drops lines of English text. Try the last page's language first, switch if it looks wrong.
     let en = ["en-US"], zh = ["zh-Hans", "zh-Hant", "en-US"]
     var res = recognize(LAST_LANG_ZH ? zh : en)
     let text0 = res.lines.map(\.s).joined(separator: " ")
-    if LAST_LANG_ZH, !isChineseText(text0) {
+    if LAST_LANG_ZH, !isChineseText(text0) || englishScore(text0).score > 0.7 && englishScore(text0).tokens > 30 {
         let e = recognize(en); if wordCount(e.lines.map(\.s).joined(separator: " ")) > wordCount(text0) / 2 { res = e }
-    } else if !LAST_LANG_ZH, res.conf < 0.45 || wordCount(text0) < 15 {
+    } else if !LAST_LANG_ZH, res.conf < 0.45 || englishScore(text0).score < 0.5 || englishScore(text0).tokens < 15 {
         let z = recognize(zh); if isChineseText(z.lines.map(\.s).joined(separator: " ")) { res = z }
     }
     let lines = res.lines
+    LAST_OCR_CONF = res.conf
     guard !lines.isEmpty else { return "" }
     let zhPage = isChineseText(lines.map(\.s).joined(separator: " "))
     LAST_LANG_ZH = zhPage
@@ -372,7 +404,78 @@ func appleOCR(_ cg: CGImage) -> String {
     func _unusedMedian(_ v: [CGFloat]) -> CGFloat { let s = v.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
     var pages: [String] = []
     for col0 in cols where !col0.isEmpty {
-        var col = col0                                                // already top to bottom
+        // tilted page: level the boxes with the column's median baseline slope (long lines measure it best),
+        // otherwise a page number at the right edge sorts a row above the title it belongs to
+        // Vision's per-line quads are too noisy to measure it, so search the tilt that lines up the most
+        // side-by-side pieces (title ⟷ page number). Prose lines span the column, so prose pages stay at 0.
+        func aligned(_ t: CGFloat) -> Int {
+            let bs = col0.map { $0.b.offsetBy(dx: 0, dy: -t * ($0.b.midX - 0.5)) }
+            var n = 0
+            for i in bs.indices { for j in bs.indices where j > i {
+                let p = bs[i], q = bs[j]
+                guard p.maxX < q.minX - 0.02 || q.maxX < p.minX - 0.02 else { continue }
+                if min(p.maxY, q.maxY) - max(p.minY, q.minY) > 0.6 * min(p.height, q.height) { n += 1 }
+            } }
+            return n
+        }
+        var tilt: CGFloat = 0, bestN = aligned(0)
+        for k in -14...14 where k != 0 {
+            let t = CGFloat(k) * 0.005, n = aligned(t)
+            if n > bestN || (n == bestN && abs(t) < abs(tilt)) { bestN = n; tilt = t }
+        }
+        var level = col0.map { l in Line(s: l.s, b: l.b.offsetBy(dx: 0, dy: -tilt * (l.b.midX - 0.5)), slope: 0) }
+                        .sorted { $0.b.midY > $1.b.midY }
+
+        // pieces of one printed line ("第二十五章" + its title, words split by a wide gap) → one row, left to right
+        func mergeRows(_ ls: [Line]) -> [Line] {
+            var out: [Line] = []
+            for l in ls {
+                if let last = out.last {
+                    let ov = min(last.b.maxY, l.b.maxY) - max(last.b.minY, l.b.minY)
+                    if ov > 0.5 * min(last.b.height, l.b.height), l.b.minX >= last.b.maxX - 0.005 || last.b.minX >= l.b.maxX - 0.005 {
+                        let (a, b) = l.b.minX >= last.b.minX ? (last, l) : (l, last)
+                        out[out.count - 1] = Line(s: a.s + " " + b.s, b: last.b.union(l.b)); continue
+                    }
+                }
+                out.append(l)
+            }
+            return out
+        }
+        var tocDone = false
+        // table of contents: page numbers form a right-hand column. Geometry can't pair them on a curved page
+        // (a number may sit a full row below its title), but order can: the i-th number belongs to a title at or
+        // below the previous one. Monotonic matching (DP, min Σ|Δy|) where every number gets a title and titles
+        // may go without one (wrapped title lines).
+        let numRe = #"^[\s.…⋯·•：:—-]*[(（]?\d{1,4}[)）9]?$"#
+        let isNum = level.map { $0.s.range(of: numRe, options: .regularExpression) != nil && $0.b.width < 0.12 }
+        let numLines = level.indices.filter { isNum[$0] }.map { level[$0] }
+        if numLines.count >= 5 { level = mergeRows(level.indices.filter { !isNum[$0] }.map { level[$0] }) + numLines
+                                         level.sort { $0.b.midY > $1.b.midY } }
+        let isNum2 = level.map { $0.s.range(of: numRe, options: .regularExpression) != nil && $0.b.width < 0.12 }
+        let nums = level.indices.filter { isNum2[$0] }, titles = level.indices.filter { !isNum2[$0] }
+        if nums.count >= 5, nums.count <= titles.count,
+           let numLeft = nums.map({ level[$0].b.minX }).min(), titles.filter({ level[$0].b.minX < numLeft }).count >= nums.count {
+            let m = titles.count, k = nums.count, inf = CGFloat.greatestFiniteMagnitude
+            var dp = [[CGFloat]](repeating: [CGFloat](repeating: inf, count: k + 1), count: m + 1)
+            var take = [[Bool]](repeating: [Bool](repeating: false, count: k + 1), count: m + 1)
+            for i in 0...m { dp[i][0] = 0 }
+            for i in stride(from: 1, through: m, by: 1) { for j in stride(from: 1, through: min(i, k), by: 1) {
+                let skip = dp[i - 1][j]
+                let pair = dp[i - 1][j - 1] == inf ? inf : dp[i - 1][j - 1] + abs(level[titles[i - 1]].b.midY - level[nums[j - 1]].b.midY)
+                if pair <= skip { dp[i][j] = pair; take[i][j] = true } else { dp[i][j] = skip }
+            } }
+            if dp[m][k] < inf {
+                var pairOf = [Int: Int](), i = m, j = k
+                while j > 0 { if take[i][j] { pairOf[titles[i - 1]] = nums[j - 1]; j -= 1 }; i -= 1 }
+                level = titles.map { t in
+                    guard let n = pairOf[t] else { return level[t] }
+                    let num = level[n].s.trimmingCharacters(in: CharacterSet(charactersIn: " .…⋯·•：:—-"))
+                    return Line(s: level[t].s + " " + num, b: level[t].b, slope: 0)
+                }
+                tocDone = true
+            }
+        }
+        let col = tocDone ? level : mergeRows(level)
         guard !col.isEmpty else { continue }
 
         let left = median(col.map { $0.b.minX })
@@ -390,7 +493,12 @@ func appleOCR(_ cg: CGImage) -> String {
                 let gap = p.b.minY - l.b.maxY > 1.2 * lineH
                 // curved/tilted pages make indent & line length noisy: only trust them after a sentence end
                 let prevEnds = p.s.trimmingCharacters(in: .whitespaces).last.map { ".!?:\"”'’)。！？：」』）…".contains($0) } ?? false
-                newPara = gap || ((indented || prevShort) && prevEnds)
+                // a table-of-contents entry ends with its page number: one entry per line
+                let tocEntry = p.s.range(of: #"[.…⋯·•\s]\s*[(（]?\d{1,4}[)）]?$"#, options: .regularExpression) != nil
+                    && l.s.range(of: #"^[(（]?\d{1,4}[)）]?$"#, options: .regularExpression) == nil
+                // Chinese headings ("绪论", "第一章 …") are short lines without end punctuation
+                let zhHeading = zhPage && p.b.maxX - p.b.minX < 0.5 * (right - left) && !prevEnds
+                newPara = gap || tocEntry || zhHeading || ((indented || prevShort) && prevEnds)
             }
             if newPara {
                 if !cur.isEmpty { paras.append(cur) }
@@ -1218,6 +1326,8 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
                     previewView.setBanner("✓ 本页已保存，可以翻页", .systemGreen)
                 } else if stableCount < 2 {
                     previewView.setBanner("检测到书页，请保持不动…", .systemYellow)
+                } else if Date() < ocrCooldownUntil {
+                    decision = "blurry cooldown"
                 } else {
                     startOCR(cg, thumb: th, words: words, boxes: boxes)
                 }
@@ -1254,6 +1364,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             try? rep.representation(using: .png, properties: [:])?.write(to: HOME.appendingPathComponent(name))
         }
     }
+    var ocrCooldownUntil = Date.distantPast
     var locked = false
     var manualBeforeLock = false
     let lockBtn = NSButton()
@@ -1461,8 +1572,17 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         previewView.setBanner("正在识别…", .systemYellow)
         let newTs = { let f = DateFormatter(); f.dateFormat = "yyyyMMdd-HHmmss"; return f.string(from: Date()) }()
         let finish: (String, String) -> Void = { [self] text, engine in
-            perf("ocr done via \(engine) in \(ms(tOCR))ms, \(text.split(separator: " ").count) words")
+            perf("ocr done via \(engine) in \(ms(tOCR))ms, \(wordCount(text)) words\(isChineseText(text) ? " [zh]" : "")")
+            let conf = LAST_OCR_CONF
             DispatchQueue.main.async { [self] in
+                // out of focus (camera still hunting, page moving): don't save junk; retry shortly with a new frame
+                if engine.contains("Apple") && conf < 0.5 && !forced && wordCount(text) >= 15 {
+                    ocrBusy = false; previewing = false; ocrCooldownUntil = Date().addingTimeInterval(2)
+                    perf("ocr rejected: blurry (confidence \(String(format: "%.2f", conf)))")
+                    setStatus("画面模糊（识别置信度 \(Int(conf * 100))%），未保存 — 稍候自动重试，或点「识别本页」强制保存")
+                    previewView.setBanner("画面模糊，等待对焦…", .systemOrange)
+                    return
+                }
                 ocrBusy = false; previewing = false; lastSavedThumb = th; lastSavedWords = words
                 let ws = App.wordSet(text), nWords = wordCount(text)
                 if nWords < 15 && !forced {    // a hand, a cover, clutter — not a page worth saving
