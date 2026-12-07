@@ -26,11 +26,11 @@ cp -R Resources/vocab "$APP/Contents/Resources/"
 cp LICENSE THIRD_PARTY_NOTICES.md "$APP/Contents/Resources/"
 
 echo "==> icon"
-swift scripts/make-icon.swift "$OUT/icon.png"
 ICONSET="$OUT/AppIcon.iconset"; mkdir -p "$ICONSET"
+swiftc -O scripts/make-icon.swift -o "$OUT/make-icon"          # one compile, then render every size natively
 for s in 16 32 128 256 512; do
-  sips -z $s $s "$OUT/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s*2)) $((s*2)) "$OUT/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  "$OUT/make-icon" "$ICONSET/icon_${s}x${s}.png" $s
+  "$OUT/make-icon" "$ICONSET/icon_${s}x${s}@2x.png" $((s*2))
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
