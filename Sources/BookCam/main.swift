@@ -810,7 +810,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSComboBoxDataSource {
     func endpoint(_ s: Section) -> Endpoint {
         let eff = s.effort.titleOfSelectedItem ?? ""
         return Endpoint(preset: s.preset.titleOfSelectedItem ?? Preset.custom.rawValue,
-                        baseURL: s.url.stringValue.trimmingCharacters(in: .whitespaces),
+                        baseURL: s.url.stringValue.trimmingCharacters(in: .whitespacesAndNewlines),
                         apiKey: s.keyValue.trimmingCharacters(in: .whitespacesAndNewlines),
                         model: s.model.stringValue.trimmingCharacters(in: .whitespaces),
                         effort: eff == SettingsWindow.efforts[0] ? "" : eff)
@@ -1701,7 +1701,12 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         if device?.isFocusModeSupported(.autoFocus) == true { cam += [.separator(), item("自动对焦", #selector(doFocus), "", target: self)] }
         sub("识别", cam)
         let copyAll = item("复制全部文本", #selector(copyText), "c", target: self); copyAll.keyEquivalentModifierMask = [.command, .shift]
-        sub("编辑", [copyAll, item("拷贝", #selector(NSText.copy(_:)), "c"), item("全选", #selector(NSText.selectAll(_:)), "a")])
+        // the standard editing items: without 粘贴/剪切 in the menu, ⌘V/⌘X do nothing in text fields (API key, URL)
+        let redo = item("重做", Selector(("redo:")), "z"); redo.keyEquivalentModifierMask = [.command, .shift]
+        sub("编辑", [item("撤销", Selector(("undo:")), "z"), redo, .separator(),
+                     item("剪切", #selector(NSText.cut(_:)), "x"), item("拷贝", #selector(NSText.copy(_:)), "c"),
+                     item("粘贴", #selector(NSText.paste(_:)), "v"), item("删除", #selector(NSText.delete(_:)), ""),
+                     item("全选", #selector(NSText.selectAll(_:)), "a"), .separator(), copyAll])
         sub("显示", [item("放大字号", #selector(fontBigger), "=", target: self), { let i = item("放大字号", #selector(fontBigger), "+", target: self); i.isHidden = true; return i }(),
                      item("缩小字号", #selector(fontSmaller), "-", target: self), item("默认字号", #selector(fontReset), "0", target: self),
                      .separator(),
