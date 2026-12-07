@@ -1364,7 +1364,14 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             try? rep.representation(using: .png, properties: [:])?.write(to: HOME.appendingPathComponent(name))
         }
     }
-    var ocrCooldownUntil = Date.distantPast
+    var ocrCooldownUntil = Date.distantPast, blurryWarned = false
+    // MARK: sounds — 新页 Glass · 替换为更清晰版本 Pop · 手动识别但已存过 Tink · 模糊/字太少未保存 Funk
+    var soundsOn: Bool { UserDefaults.standard.object(forKey: "sounds") as? Bool ?? true }
+    func sound(_ name: String) { if soundsOn { NSSound(named: name)?.play() } }
+    @objc func toggleSounds(_ sender: NSMenuItem) {
+        UserDefaults.standard.set(!soundsOn, forKey: "sounds"); sender.state = soundsOn ? .on : .off
+        setStatus(soundsOn ? "提示音已开启" : "提示音已关闭"); sound("Glass")
+    }
     var locked = false
     var manualBeforeLock = false
     let lockBtn = NSButton()
@@ -1579,15 +1586,16 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
                 if engine.contains("Apple") && conf < 0.5 && !forced && wordCount(text) >= 15 {
                     ocrBusy = false; previewing = false; ocrCooldownUntil = Date().addingTimeInterval(2)
                     perf("ocr rejected: blurry (confidence \(String(format: "%.2f", conf)))")
+                    if !blurryWarned { sound("Funk"); blurryWarned = true }          // once per blurry spell, not every retry
                     setStatus("画面模糊（识别置信度 \(Int(conf * 100))%），未保存 — 稍候自动重试，或点「识别本页」强制保存")
                     previewView.setBanner("画面模糊，等待对焦…", .systemOrange)
                     return
                 }
-                ocrBusy = false; previewing = false; lastSavedThumb = th; lastSavedWords = words
+                ocrBusy = false; previewing = false; lastSavedThumb = th; lastSavedWords = words; blurryWarned = false
                 let ws = App.wordSet(text), nWords = wordCount(text)
                 if nWords < 15 && !forced {    // a hand, a cover, clutter — not a page worth saving
                     lastSavedThumb = th
-                    setStatus("只识别到 \(nWords) 个词，未保存（可点「识别本页」强制保存）")
+                    setStatus("只识别到 \(nWords) 个词，未保存（可点「识别本页」强制保存）"); sound("Funk")
                     previewView.setBanner("文字太少，未保存", .systemOrange)
                     return
                 }
@@ -1601,18 +1609,18 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
                         try? (text + "\n").write(to: PAGES.appendingPathComponent("\(dup).txt"), atomically: true, encoding: .utf8)
                         try? FileManager.default.removeItem(at: PAGES.appendingPathComponent("\(dup).zh.txt"))
                         pageWords[dup] = ws; currentText = text; currentZh = nil
-                        msg = "这页之前存过，已替换为更清晰的版本（\(nWords) 词）"
+                        msg = "这页之前存过，已替换为更清晰的版本（\(nWords) 词）"; sound("Pop")
                     } else {
                         currentText = old
                         currentZh = try? String(contentsOf: PAGES.appendingPathComponent("\(dup).zh.txt"), encoding: .utf8)
-                        msg = "这页之前已保存过，保留原来的版本"
+                        msg = "这页之前已保存过，保留原来的版本"; if forced { sound("Tink") }
                     }
                 } else {
                     try? jpegData(cg).write(to: PAGES.appendingPathComponent("\(ts).jpg"))
                     try? (text + "\n").write(to: PAGES.appendingPathComponent("\(ts).txt"), atomically: true, encoding: .utf8)
                     pageWords[ts] = ws; currentText = text; currentZh = nil
                     msg = "已保存新页面（\(nWords) 词，\(engine)）"
-                    NSSound(named: "Glass")?.play()
+                    sound("Glass")
                 }
                 rebuildMD(); reloadBookMenu()
                 if locked {
@@ -1698,6 +1706,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
                      item("缩小字号", #selector(fontSmaller), "-", target: self), item("默认字号", #selector(fontReset), "0", target: self),
                      .separator(),
                      item("标注生词", #selector(toggleVocab), "2", target: self),
+                     { let it = item("提示音", #selector(toggleSounds(_:)), "", target: self); it.state = soundsOn ? .on : .off; return it }(),
                      item("显示译文", #selector(toggleBilingual), "3", target: self), .separator(),
                      item("上一页", #selector(prevPage), "[", target: self), item("下一页", #selector(nextPage), "]", target: self),
                      item("最新一页", #selector(lastPage), "l", target: self), .separator(),
