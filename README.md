@@ -5,7 +5,7 @@
 <p align="center">把书放到摄像头下面，翻一页，读一页。<br>英文书逐段翻译成中文并标出生词；中文书直接转成文字。</p>
 
 <p align="center">
-  <a href="https://github.com/c4pt0r/BookCam/releases/latest"><img src="https://img.shields.io/github/v/release/c4pt0r/BookCam?label=下载" alt="下载"></a>
+  <a href="https://github.com/c4pt0r/BookCam/releases/latest"><img src="https://img.shields.io/github/v/release/c4pt0r/BookCam?label=%E4%B8%8B%E8%BD%BD&color=brightgreen" alt="下载"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-blue" alt="macOS 14+">
   <img src="https://img.shields.io/badge/license-MIT-green" alt="MIT">
 </p>
