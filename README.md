@@ -2,7 +2,7 @@
 
 <h1 align="center">BookCam</h1>
 
-<p align="center">把书放到文档摄像头下面，BookCam 自动识别英文书页，逐段翻译成中文，并标出四级以上的生词。</p>
+<p align="center">把书放到文档摄像头下面，BookCam 自动识别书页：英文书逐段翻译成中文并标出四级以上生词，中文书直接识别成文字。</p>
 
 <p align="center">
   <a href="https://github.com/c4pt0r/BookCam/actions/workflows/ci.yml"><img src="https://github.com/c4pt0r/BookCam/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -17,6 +17,7 @@
 
 - **实时画面**：左侧显示摄像头画面，检测到的文字区域会实时框出来。
 - **自动识别**：画面稳定后自动 OCR 并保存。同一页拍到多次只保存一份，拍得更清楚时会替换旧版本。
+- **中英文自动识别**：自动判断书页是英文还是中文。英文书会翻译并标注生词；中文书只识别文字，不翻译，行与行之间也不会多出空格。
 - **两种 OCR 引擎**：
   - **Apple Vision**：本地运行、免费，约 0.6 秒一页。会自动拆分跨页（左右两页）、去掉页眉和页码、重新拼接段落。
   - **AI OCR**：任何兼容 OpenAI 接口的视觉模型。跨页时左右两页并行识别。

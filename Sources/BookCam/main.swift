@@ -1,4 +1,4 @@
-// BookCam — 用文档摄像头读英文书：实时画面 → 检测书页 → OCR（Apple Vision 或 OpenAI 兼容的视觉模型）
+// BookCam — 用文档摄像头读书（英文书翻译成中文，中文书只做识别）：实时画面 → 检测书页 → OCR（Apple Vision 或 OpenAI 兼容的视觉模型）
 // → 逐段翻译（OpenAI 兼容接口，含本地模型）→ 双语对照 / 生词标注。每本书一个项目文件夹。
 import AppKit
 import AVFoundation
@@ -280,13 +280,46 @@ struct Vocab {
 }
 
 // MARK: - Apple Vision OCR with page/paragraph reconstruction
+// MARK: - Language: English books get translated; Chinese books are only transcribed
+func isHan(_ c: Character) -> Bool {
+    c.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value) }
+}
+func hanCount(_ s: String) -> Int { s.reduce(0) { $0 + (isHan($1) ? 1 : 0) } }
+/// mostly Chinese: Han characters outnumber the letters of Latin words
+func isChineseText(_ s: String) -> Bool {
+    let han = hanCount(s); guard han >= 10 else { return false }
+    return han > s.filter { $0.isASCII && $0.isLetter }.count / 2
+}
+/// size of a page in "words": Latin words + Han characters / 2 (≈ a Chinese word)
+func wordCount(_ s: String) -> Int {
+    s.split { !$0.isLetter || isHan($0) }.filter { $0.contains { $0.isASCII } }.count + hanCount(s) / 2
+}
+/// the language of the last recognized page; the next page tries it first
+var LAST_LANG_ZH = false
+
 func appleOCR(_ cg: CGImage) -> String {
-    let r = VNRecognizeTextRequest()
-    r.recognitionLevel = .accurate; r.usesLanguageCorrection = true; r.recognitionLanguages = ["en-US"]
-    try? VNImageRequestHandler(cgImage: cg).perform([r])
     struct Line { let s: String; let b: CGRect }
-    let lines = (r.results ?? []).compactMap { o in o.topCandidates(1).first.map { Line(s: $0.string, b: o.boundingBox) } }
+    func recognize(_ langs: [String]) -> (lines: [Line], conf: Float) {
+        let r = VNRecognizeTextRequest()
+        r.recognitionLevel = .accurate; r.usesLanguageCorrection = true; r.recognitionLanguages = langs
+        try? VNImageRequestHandler(cgImage: cg).perform([r])
+        let cands = (r.results ?? []).compactMap { o in o.topCandidates(1).first.map { (Line(s: $0.string, b: o.boundingBox), $0.confidence) } }
+        return (cands.map(\.0), cands.isEmpty ? 0 : cands.map(\.1).reduce(0, +) / Float(cands.count))
+    }
+    // English recognizer on a Chinese page yields a few junk lines at ~0.3 confidence; the Chinese
+    // recognizer drops lines of English text. Try the last page's language first, switch if it looks wrong.
+    let en = ["en-US"], zh = ["zh-Hans", "zh-Hant", "en-US"]
+    var res = recognize(LAST_LANG_ZH ? zh : en)
+    let text0 = res.lines.map(\.s).joined(separator: " ")
+    if LAST_LANG_ZH, !isChineseText(text0) {
+        let e = recognize(en); if wordCount(e.lines.map(\.s).joined(separator: " ")) > wordCount(text0) / 2 { res = e }
+    } else if !LAST_LANG_ZH, res.conf < 0.45 || wordCount(text0) < 15 {
+        let z = recognize(zh); if isChineseText(z.lines.map(\.s).joined(separator: " ")) { res = z }
+    }
+    let lines = res.lines
     guard !lines.isEmpty else { return "" }
+    let zhPage = isChineseText(lines.map(\.s).joined(separator: " "))
+    LAST_LANG_ZH = zhPage
 
     // find the gutter between two pages: the x in 0.3…0.7 crossed by the fewest lines
     var gutter: CGFloat? = nil, best = Int.max
@@ -308,7 +341,8 @@ func appleOCR(_ cg: CGImage) -> String {
     func isFurniture(_ l: Line) -> Bool {
         let t = l.s.filter { !$0.isNumber }.trimmingCharacters(in: .whitespaces)
         let words = t.split(separator: " ").count
-        return t.isEmpty || (t == t.uppercased() && words <= 3 && t.count < 30) || l.s.count <= 3
+        let latinCaps = hanCount(t) == 0 && t.contains { $0.isLetter } && t == t.uppercased()
+        return t.isEmpty || (latinCaps && words <= 3 && t.count < 30) || (hanCount(l.s) == 0 && l.s.count <= 3)
     }
     var cols = columns.map { c -> [Line] in
         var col = c.sorted { $0.b.midY > $1.b.midY }
@@ -331,7 +365,7 @@ func appleOCR(_ cg: CGImage) -> String {
     }
     for i in cols.indices where cols[i].count >= 2 {
         let t = cols[i][0].s.trimmingCharacters(in: .whitespaces), next = cols[i][1].s
-        if t.split(separator: " ").count <= 8, let e = t.last, e.isLetter, isTitleCase(t), next.first?.isLowercase == true {
+        if hanCount(t) == 0, t.split(separator: " ").count <= 8, let e = t.last, e.isLetter, isTitleCase(t), next.first?.isLowercase == true {
             cols[i].removeFirst()
         }
     }
@@ -355,7 +389,7 @@ func appleOCR(_ cg: CGImage) -> String {
                 let prevShort = p.b.maxX < right - 5 * charW
                 let gap = p.b.minY - l.b.maxY > 1.2 * lineH
                 // curved/tilted pages make indent & line length noisy: only trust them after a sentence end
-                let prevEnds = p.s.trimmingCharacters(in: .whitespaces).last.map { ".!?:\"”'’)".contains($0) } ?? false
+                let prevEnds = p.s.trimmingCharacters(in: .whitespaces).last.map { ".!?:\"”'’)。！？：」』）…".contains($0) } ?? false
                 newPara = gap || ((indented || prevShort) && prevEnds)
             }
             if newPara {
@@ -363,6 +397,8 @@ func appleOCR(_ cg: CGImage) -> String {
                 cur = l.s
             } else if cur.hasSuffix("-"), l.s.first?.isLowercase == true {
                 cur = String(cur.dropLast()) + l.s                     // re-join hyphenated word
+            } else if zhPage, let a = cur.last, let b = l.s.first, !(a.isASCII && b.isASCII) {
+                cur += l.s                                             // Chinese lines join without a space
             } else {
                 cur += " " + l.s
             }
@@ -409,7 +445,8 @@ func aiTranscribeSpread(_ cg: CGImage, _ e: Endpoint, gutter g: CGFloat?, comple
 func aiTranscribe(_ cg: CGImage, _ e: Endpoint, completion: @escaping (Result<String, Error>) -> Void) {
     let b64 = jpegData(cg, maxSide: 2048, q: 0.85).base64EncodedString()
     let prompt = """
-    This is a photo of an English book page (or an open two-page spread) taken by a document camera; it may be slightly out of focus.
+    This is a photo of a book page (or an open two-page spread), English or Chinese, taken by a document camera; it may be slightly out of focus.
+    Transcribe it in its original language — do not translate.
     Transcribe all body text in reading order (if two pages are visible: left page first, then right page). Rules:
     - Output only the transcription, no commentary.
     - Keep paragraph breaks as blank lines; join words hyphenated across line breaks.
@@ -851,8 +888,9 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         if locked { pageLabel.stringValue = "🔒 " + pageLabel.stringValue }
         prevBtn.isEnabled = (i ?? 0) > 0
         nextBtn.isEnabled = i.map { $0 < ids.count - 1 } ?? false
-        translateBtn.title = translating ? "翻译中…" : (currentZh == nil ? "翻译本页" : "重新翻译")
-        translateBtn.isEnabled = !translating && !currentText.isEmpty && !previewing
+        let zhPage = isChineseText(currentText)
+        translateBtn.title = zhPage ? "中文无需翻译" : translating ? "翻译中…" : (currentZh == nil ? "翻译本页" : "重新翻译")
+        translateBtn.isEnabled = !zhPage && !translating && !currentText.isEmpty && !previewing
         let o = Settings.ocr, t = Settings.translate
         engineButton.title = (ocrEngine == "openai" ? "OCR: \(o.model)" : "OCR: Apple 本地") + "  ·  翻译: \(t.model)"
     }
@@ -1059,7 +1097,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         translateBtn.bezelStyle = .rounded
         let sep = NSBox(); sep.boxType = .separator
         sep.widthAnchor.constraint(equalToConstant: 1).isActive = true; sep.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        translateBtn.widthAnchor.constraint(equalToConstant: 92).isActive = true   // title changes don't shift the row
+        translateBtn.widthAnchor.constraint(equalToConstant: 104).isActive = true   // title changes don't shift the row
         let viewRow = NSStackView(views: [bilingualBox, vocabBox, NSView(), autoTranslateBox, translateBtn]); viewRow.spacing = 14
         viewRow.alignment = .centerY
 
@@ -1142,10 +1180,12 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             let txt = VNRecognizeTextRequest()
             txt.recognitionLevel = .fast; txt.recognitionLanguages = ["en-US"]   // fast pass: detection only
             let tv = Date()
-            try? handler.perform([cls, txt])
+            let rects = VNDetectTextRectanglesRequest()                          // script-agnostic (finds Chinese too)
+            try? handler.perform([cls, txt, rects])
             let tVision = ms(tv)
             let labels = (cls.results ?? []).filter { $0.confidence > 0.3 }.map { $0.identifier }
-            let boxes = (txt.results ?? []).map { $0.boundingBox }
+            let latin = (txt.results ?? []).map { $0.boundingBox }, any = (rects.results ?? []).map { $0.boundingBox }
+            let boxes = latin.count >= 6 || any.count <= latin.count ? latin : any
             let words = App.wordSet((txt.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " "))
             let th = thumb(cg)
             DispatchQueue.main.async { [self] in
@@ -1244,6 +1284,11 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
 
     /// word trigrams: distinct pages share almost none (measured ≤0.46, usually ~0.01); re-captures of one page share >0.9
     static func wordSet(_ t: String) -> Set<String> {
+        let han = t.filter(isHan)
+        if han.count >= 20 && isChineseText(t) {
+            let c = Array(han).map(String.init)
+            return Set((0..<(c.count - 2)).map { c[$0..<$0 + 3].joined() })
+        }
         let w = t.lowercased().split { !$0.isLetter }.map(String.init)
         guard w.count >= 3 else { return Set(w) }
         return Set((0..<(w.count - 2)).map { w[$0..<$0 + 3].joined(separator: " ") })
@@ -1303,7 +1348,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             attr = plain("Waiting for a book page…", .secondaryLabelColor)
         } else {
             let en = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
-            let enParas = paragraphs(en)
+            let enParas = paragraphs(en), zhBook = isChineseText(en)
             let zhParas = currentZh.map(paragraphs) ?? []
             let zhAttr: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: NSColor.secondaryLabelColor]
             let aligned = bilingual && zhParas.count == enParas.count
@@ -1311,14 +1356,19 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             if previewing {
                 out.append(NSAttributedString(string: "⚡️ 快速预览（Apple OCR）— AI 识别中，完成后自动替换并翻译\n\n",
                     attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.systemOrange]))
-            } else if bilingual && currentZh == nil {     // translation state banner
+            } else if bilingual && currentZh == nil && !zhBook {     // translation state banner
                 let note = translating ? "⏳ 正在翻译…" : translateError.map { "⚠️ 翻译失败：\($0)（点「翻译」/ ⌘T 重试）" }
                     ?? (manualTranslate ? "本页尚未翻译 — 点「翻译」或按 ⌘T" : "本页尚未翻译")
                 out.append(NSAttributedString(string: note + "\n\n", attributes: [.font: NSFont.systemFont(ofSize: 12),
                     .foregroundColor: translateError == nil ? NSColor.secondaryLabelColor : NSColor.systemRed]))
             }
+            if zhBook {                                   // Chinese book: just the text, nothing to translate or gloss
+                out.append(NSAttributedString(string: enParas.joined(separator: "\n\n"),
+                    attributes: [.font: NSFont.systemFont(ofSize: fontSize), .foregroundColor: NSColor.labelColor]))
+            }
             let zhInline = aligned ? zhParas.map { NSAttributedString(string: $0, attributes: zhAttr) } : nil
-            if showVocab {
+            if zhBook {
+            } else if showVocab {
                 out.append(vocab.annotate(en, font: font, after: zhInline))
             } else if let zi = zhInline {
                 for (i, p) in enParas.enumerated() {
@@ -1364,6 +1414,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
     /// translate in parallel chunks of 2 paragraphs and show each chunk as soon as it arrives
     func translateCurrent() {
         guard !translating, currentZh == nil, !currentText.isEmpty, !previewing else { return }
+        if isChineseText(currentText) { setStatus("中文页面，无需翻译"); return }
         translating = true; translateError = nil
         let ts = currentTs, src = paragraphs(currentText)
         let chunkSize = 2
@@ -1413,7 +1464,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
             perf("ocr done via \(engine) in \(ms(tOCR))ms, \(text.split(separator: " ").count) words")
             DispatchQueue.main.async { [self] in
                 ocrBusy = false; previewing = false; lastSavedThumb = th; lastSavedWords = words
-                let ws = App.wordSet(text), nWords = text.split { $0 == " " || $0 == "\n" }.count
+                let ws = App.wordSet(text), nWords = wordCount(text)
                 if nWords < 15 && !forced {    // a hand, a cover, clutter — not a page worth saving
                     lastSavedThumb = th
                     setStatus("只识别到 \(nWords) 个词，未保存（可点「识别本页」强制保存）")
@@ -1636,9 +1687,14 @@ if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--endpoint-t
     }
     g.notify(queue: .main) { exit(0) }; dispatchMain()
 }
-if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--ocr-test" {
-    let img = NSImage(contentsOfFile: CommandLine.arguments[2])!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
-    print(appleOCR(img)); exit(0)
+if CommandLine.arguments.count >= 3 && CommandLine.arguments[1] == "--ocr-test" {   // several images: in order, like page turns
+    for (i, path) in CommandLine.arguments.dropFirst(2).enumerated() {
+        let img = NSImage(contentsOfFile: path)!.cgImage(forProposedRect: nil, context: nil, hints: nil)!
+        let t = appleOCR(img)
+        if CommandLine.arguments.count > 3 { print("=== \(path) [\(isChineseText(t) ? "zh" : "en")]") }
+        print(t); if i < CommandLine.arguments.count - 3 { print() }
+    }
+    exit(0)
 }
 if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--vocab-test" {
     let t = try! String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)

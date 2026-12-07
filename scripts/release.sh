@@ -9,4 +9,4 @@ echo "$V" > VERSION
 git commit -qam "Release v$V"
 git tag -a "v$V" -m "BookCam $V"
 git push origin HEAD "v$V"
-echo "已推送 v$V，Release 构建：https://github.com/c4pt0r/BookCam/actions"
+echo "已推送 v${V}，Release 构建：https://github.com/c4pt0r/BookCam/actions"
