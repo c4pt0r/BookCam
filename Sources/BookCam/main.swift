@@ -1033,6 +1033,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
     let bilingualBox = NSButton(checkboxWithTitle: "显示译文", target: nil, action: nil)
     var showVocab = UserDefaults.standard.bool(forKey: "showVocab")
     let vocabBox = NSButton(checkboxWithTitle: "标注生词", target: nil, action: nil)
+    let selectionBox = NSButton(checkboxWithTitle: "划词翻译", target: nil, action: nil)
     let autoTranslateBox = NSButton(checkboxWithTitle: "自动翻译", target: nil, action: nil)
     let translateBtn = NSButton(title: "翻译本页", target: nil, action: nil)
     let prevBtn = NSButton(), nextBtn = NSButton()
@@ -1292,6 +1293,9 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         bilingualBox.target = self; bilingualBox.action = #selector(bilingualChanged); bilingualBox.toolTip = "每段原文下显示中文译文（⌘3）"
         vocabBox.state = showVocab ? .on : .off
         vocabBox.target = self; vocabBox.action = #selector(vocabChanged); vocabBox.toolTip = "高亮四级以上词汇并标注释义（⌘2）"
+        selectionBox.state = selectionTranslate ? .on : .off
+        selectionBox.target = self; selectionBox.action = #selector(toggleSelectionTranslate)
+        selectionBox.toolTip = "在原文中选中词句即显示释义；关闭后可右键「翻译所选文字」"
         autoTranslateBox.state = manualTranslate ? .off : .on
         autoTranslateBox.target = self; autoTranslateBox.action = #selector(autoTranslateChanged)
         autoTranslateBox.toolTip = "开启：每页保存后自动翻译；关闭：点「翻译本页」才翻译"
@@ -1300,7 +1304,10 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         let sep = NSBox(); sep.boxType = .separator
         sep.widthAnchor.constraint(equalToConstant: 1).isActive = true; sep.heightAnchor.constraint(equalToConstant: 16).isActive = true
         translateBtn.widthAnchor.constraint(equalToConstant: 104).isActive = true   // title changes don't shift the row
-        let viewRow = NSStackView(views: [bilingualBox, vocabBox, NSView(), autoTranslateBox, translateBtn]); viewRow.spacing = 14
+        let viewRow = NSStackView(views: [bilingualBox, vocabBox, selectionBox, NSView(), autoTranslateBox, translateBtn]); viewRow.spacing = 14
+        // a panel dragged narrow hides this box (the menu item stays); both priorities must be below a divider drag (490)
+        viewRow.setVisibilityPriority(.init(400), for: selectionBox)
+        viewRow.setClippingResistancePriority(.init(450), for: .horizontal)
         viewRow.alignment = .centerY
 
         // bottom status bar
@@ -1329,7 +1336,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
         for v in [status, pageLabel, engineButton] as [NSView] { v.setContentCompressionResistancePriority(.init(100), for: .horizontal) }
         right.setClippingResistancePriority(.defaultLow, for: .horizontal)
         right.setHuggingPriority(.defaultLow, for: .horizontal)
-        right.widthAnchor.constraint(greaterThanOrEqualToConstant: 340).isActive = true
+        right.widthAnchor.constraint(greaterThanOrEqualToConstant: 412).isActive = true   // fits viewRow without selectionBox
         previewView.widthAnchor.constraint(greaterThanOrEqualToConstant: 320).isActive = true
 
         let split = NSSplitView(); split.isVertical = true; split.dividerStyle = .paneSplitter   // thicker, easy to grab
@@ -1556,8 +1563,11 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
     var selectionTranslate = UserDefaults.standard.object(forKey: "selectionTranslate") as? Bool ?? true
     let selPopover = NSPopover(), selVC = SelectionPopoverController()
     var selCache: [String: String] = [:], selPending: Set<String> = [], selKey = ""
-    @objc func toggleSelectionTranslate(_ sender: NSMenuItem) {
-        selectionTranslate.toggle(); sender.state = selectionTranslate ? .on : .off
+    var selectionMenuItem: NSMenuItem?
+    /// shared by the panel checkbox and the 显示 menu item
+    @objc func toggleSelectionTranslate() {
+        selectionTranslate.toggle()
+        selectionBox.state = selectionTranslate ? .on : .off; selectionMenuItem?.state = selectionBox.state
         UserDefaults.standard.set(selectionTranslate, forKey: "selectionTranslate")
         if !selectionTranslate { selPopover.close() }
         setStatus(selectionTranslate ? "划词翻译已开启：在原文中选中词句即显示释义" : "划词翻译已关闭：可右键「翻译所选文字」")
@@ -1892,7 +1902,7 @@ final class App: NSObject, NSApplicationDelegate, AVCaptureVideoDataOutputSample
                      item("标注生词", #selector(toggleVocab), "2", target: self),
                      { let it = item("提示音", #selector(toggleSounds(_:)), "", target: self); it.state = soundsOn ? .on : .off; return it }(),
                      item("显示译文", #selector(toggleBilingual), "3", target: self),
-                     { let it = item("划词翻译", #selector(toggleSelectionTranslate(_:)), "", target: self); it.state = selectionTranslate ? .on : .off; return it }(),
+                     { let it = item("划词翻译", #selector(toggleSelectionTranslate), "", target: self); it.state = selectionTranslate ? .on : .off; selectionMenuItem = it; return it }(),
                      .separator(),
                      item("上一页", #selector(prevPage), "[", target: self), item("下一页", #selector(nextPage), "]", target: self),
                      item("最新一页", #selector(lastPage), "l", target: self), .separator(),
